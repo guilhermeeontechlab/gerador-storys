@@ -11,115 +11,189 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--tx);font:14px system-ui,sans-serif;padding:16px}
 h1{font-size:20px;margin:0 0 4px}
-.top{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:16px}
+.top{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:12px}
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 button,.btn{background:#2a2a2a;color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:9px 14px;cursor:pointer;font-weight:600;font-size:14px}
 button.pri{background:var(--red);border-color:var(--red);color:#fff}
-button:hover{filter:brightness(1.2)}
+button:hover,.btn:hover{filter:brightness(1.2)}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:16px;display:flex;flex-wrap:wrap;gap:16px;align-items:end}
+.panel label{flex:1;min-width:160px}
 #list{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
 .item{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;gap:12px}
-.item canvas{width:135px;height:240px;border-radius:6px;background:#000;flex:none}
-.f{flex:1;display:flex;flex-direction:column;gap:7px;min-width:0}
-label{font-size:12px;color:#aaa}
+.item canvas{width:135px;height:240px;border-radius:6px;background:#000;flex:none;cursor:pointer}
+.f{flex:1;display:flex;flex-direction:column;gap:8px;min-width:0}
+label{font-size:12px;color:#aaa;display:block}
 input[type=text]{width:100%;padding:8px;border-radius:6px;border:1px solid var(--line);background:#111;color:#fff;font-size:14px}
-input[type=range]{width:100%}
+input[type=range]{width:100%;accent-color:var(--red)}
 .drop{border:1px dashed #555;border-radius:6px;padding:7px;text-align:center;cursor:pointer;font-size:12px;color:#bbb}
 .drop.ok{border-color:#3a3;color:#7d7}
 .row{display:flex;gap:6px}.row>*{flex:1}
 .hint{color:#888;font-size:12px}
-#bulk{display:none}
+/* editor de corte */
+#ed{position:fixed;inset:0;background:rgba(0,0,0,.92);display:flex;gap:20px;align-items:center;justify-content:center;padding:16px;z-index:9;flex-wrap:wrap}
+#ed[hidden]{display:none}
+#ed canvas{height:min(86vh,1100px);max-width:100%;aspect-ratio:9/16;border-radius:8px;touch-action:none;cursor:grab;background:#000}
+#ed canvas:active{cursor:grabbing}
+#ed .side{width:260px;max-width:100%;display:flex;flex-direction:column;gap:12px}
+#ed .sel{display:flex;gap:6px}#ed .sel button{flex:1}
+#ed .sel button.on{background:#fff;color:#000}
 </style>
 </head>
 <body>
 <div class="top">
-  <div><h1>Gerador de Storys</h1><div class="hint">Suba as 2 fotos, escreva o nome e o ano. O degradê e o logo entram sozinhos.</div></div>
+  <div><h1>Gerador de Storys</h1><div class="hint">Suba as 2 fotos, escreva o nome e o ano. Clique na prévia para cortar.</div></div>
   <div class="bar">
     <label class="btn">Logo (PNG) <input type="file" id="logoIn" accept="image/*" hidden></label>
-    <label class="btn">Vários de uma vez <input type="file" id="bulk" accept="image/*" multiple></label>
+    <label class="btn">Vários de uma vez <input type="file" id="bulk" accept="image/*" multiple hidden></label>
     <button onclick="addItem()">+ Novo card</button>
     <button class="pri" onclick="downloadAll()">Baixar todos</button>
   </div>
 </div>
-<p class="hint">"Vários de uma vez": selecione as fotos em ordem (externa, interna, externa, interna…). Cada par vira um card.</p>
+
+<div class="panel">
+  <b style="width:100%">Degradê (fica salvo para todos os cards)</b>
+  <label>Espessura <span id="vh"></span><input type="range" id="gH" min="150" max="900"></label>
+  <label>Intensidade <span id="vi"></span><input type="range" id="gI" min="0" max="100"></label>
+  <label>Posição <span id="vp"></span><input type="range" id="gP" min="700" max="1200"></label>
+  <button onclick="resetGrad()">Padrão</button>
+</div>
+<p class="hint">"Vários de uma vez": selecione as fotos em pares (externa, interna, externa, interna…). Cada par vira um card.</p>
 <div id="list"></div>
 
+<div id="ed" hidden>
+  <canvas width="1080" height="1920"></canvas>
+  <div class="side">
+    <b>Cortar foto</b>
+    <div class="hint">Arraste a foto com o mouse/dedo. Use a rodinha do mouse ou a barra para dar zoom.</div>
+    <div class="sel"><button data-k="top" class="on">Foto de cima</button><button data-k="bot">Foto de baixo</button></div>
+    <label>Zoom<input type="range" id="edZ" min="100" max="400"></label>
+    <button id="edReset">Centralizar esta foto</button>
+    <button class="pri" id="edOk">Concluir</button>
+  </div>
+</div>
+
 <script>
-const W=1080,H=1920,SPLIT=1000; // linha onde as fotos se encontram
+const W=1080,H=1920,SPLIT=1000;
+const DEF={h:420,i:100,p:950};
+let grad={...DEF};
+try{Object.assign(grad,JSON.parse(localStorage.getItem('cc_grad')||'{}'))}catch(e){}
 let logo=null;
-try{const s=localStorage.getItem('cc_logo');if(s){logo=new Image();logo.src=s;logo.onload=renderAll}}catch(e){}
+try{const s=localStorage.getItem('cc_logo');if(s){logo=new Image();logo.onload=renderAll;logo.src=s}}catch(e){}
 
 const items=[];
+const box={top:{y:0,h:SPLIT+40},bot:{y:SPLIT-60,h:H-SPLIT+60}};
 function loadImg(file){return new Promise(r=>{const fr=new FileReader();fr.onload=()=>{const i=new Image();i.onload=()=>r(i);i.src=fr.result};fr.readAsDataURL(file)})}
+const newCrop=()=>({x:0,y:0,z:100});
 
 function addItem(data={}){
-  const it={top:null,bot:null,name:'',year:'',topY:50,botY:50,topX:50,botX:50,topZ:100,botZ:100,...data};
+  const it={top:null,bot:null,name:'',year:'',crop:{top:newCrop(),bot:newCrop()},...data};
   const el=document.createElement('div');el.className='item';
-  el.innerHTML=`<canvas width="${W}" height="${H}"></canvas>
+  el.innerHTML=`<canvas width="${W}" height="${H}" title="Clique para cortar"></canvas>
   <div class="f">
     <div class="row"><label class="drop" data-k="top">Foto de cima<input type="file" accept="image/*" hidden></label>
     <label class="drop" data-k="bot">Foto de baixo<input type="file" accept="image/*" hidden></label></div>
     <label>Nome do carro<input type="text" class="n" placeholder="JEEP RENEGADE LONGITUDE"></label>
     <label>Linha de baixo<input type="text" class="y" placeholder="2021"></label>
-    <b style="font-size:12px">Cortar foto de cima</b>
-    <label>Zoom<input type="range" class="tz" min="100" max="300"></label>
-    <div class="row"><label>↔<input type="range" class="tx" min="0" max="100"></label><label>↕<input type="range" class="ty" min="0" max="100"></label></div>
-    <b style="font-size:12px">Cortar foto de baixo</b>
-    <label>Zoom<input type="range" class="bz" min="100" max="300"></label>
-    <div class="row"><label>↔<input type="range" class="bx" min="0" max="100"></label><label>↕<input type="range" class="by" min="0" max="100"></label></div>
+    <button class="cut">✂ Cortar fotos</button>
     <div class="row"><button class="pri dl">Baixar</button><button class="rm">Remover</button></div>
   </div>`;
   it.el=el;it.cv=el.querySelector('canvas');
   const q=s=>el.querySelector(s);
-  q('.n').value=it.name;q('.y').value=it.year;q('.ty').value=it.topY;q('.by').value=it.botY;
   el.querySelectorAll('.drop').forEach(d=>{
-    if(it[d.dataset.k])d.classList.add('ok');
-    d.querySelector('input').onchange=async e=>{if(!e.target.files[0])return;it[d.dataset.k]=await loadImg(e.target.files[0]);d.classList.add('ok');render(it)}
+    const k=d.dataset.k;if(it[k])d.classList.add('ok');
+    d.querySelector('input').onchange=async e=>{if(!e.target.files[0])return;it[k]=await loadImg(e.target.files[0]);it.crop[k]=newCrop();d.classList.add('ok');render(it)}
   });
   q('.n').oninput=e=>{it.name=e.target.value;render(it)};
   q('.y').oninput=e=>{it.year=e.target.value;render(it)};
-  [['tz','topZ'],['tx','topX'],['ty','topY'],['bz','botZ'],['bx','botX'],['by','botY']].forEach(([c,k])=>{
-    q('.'+c).value=it[k];q('.'+c).oninput=e=>{it[k]=+e.target.value;render(it)}});
+  q('.cut').onclick=it.cv.onclick=()=>openEd(it);
   q('.dl').onclick=()=>download(it);
   q('.rm').onclick=()=>{items.splice(items.indexOf(it),1);el.remove()};
   items.push(it);document.getElementById('list').appendChild(el);render(it);return it;
 }
 
-function cover(ctx,img,x,y,w,h,px,py,z){
-  const s=Math.max(w/img.width,h/img.height)*z/100,dw=img.width*s,dh=img.height*s;
-  ctx.drawImage(img,x+(w-dw)*(px/100),y+(h-dh)*(py/100),dw,dh);
+// desenha a foto preenchendo a área, com zoom e deslocamento (sem deixar buraco)
+function place(img,k,cr){
+  const b=box[k],s=Math.max(W/img.width,b.h/img.height)*cr.z/100,dw=img.width*s,dh=img.height*s;
+  const mx=(dw-W)/2,my=(dh-b.h)/2;
+  cr.x=Math.max(-mx,Math.min(mx,cr.x));cr.y=Math.max(-my,Math.min(my,cr.y));
+  return [(W-dw)/2+cr.x,b.y+(b.h-dh)/2+cr.y,dw,dh];
 }
-function fitText(ctx,t,max,size){ctx.font=`900 ${size}px Montserrat,Arial Black,sans-serif`;while(ctx.measureText(t).width>max&&size>30){size-=2;ctx.font=`900 ${size}px Montserrat,Arial Black,sans-serif`}return size}
+function fitText(c,t,max,size){const f=s=>`900 ${s}px Montserrat,Arial Black,sans-serif`;c.font=f(size);while(c.measureText(t).width>max&&size>30){size-=2;c.font=f(size)}}
 
-function render(it){
-  const c=it.cv.getContext('2d');
+function draw(it,cv){
+  const c=cv.getContext('2d');
   c.fillStyle='#000';c.fillRect(0,0,W,H);
-  if(it.top){c.save();c.beginPath();c.rect(0,0,W,SPLIT);c.clip();cover(c,it.top,0,0,W,SPLIT+40,it.topX,it.topY,it.topZ);c.restore()}
-  if(it.bot){c.save();c.beginPath();c.rect(0,SPLIT-60,W,H-SPLIT+60);c.clip();cover(c,it.bot,0,SPLIT-60,W,H-SPLIT+60,it.botX,it.botY,it.botZ);c.restore()}
-  // degradê preto no meio (mais intenso)
-  const g=c.createLinearGradient(0,560,0,1340);
-  g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(.25,'rgba(0,0,0,.9)');g.addColorStop(.35,'#000');g.addColorStop(.72,'#000');g.addColorStop(.85,'rgba(0,0,0,.85)');g.addColorStop(1,'rgba(0,0,0,0)');
-  c.fillStyle=g;c.fillRect(0,560,W,780);
+  for(const k of ['top','bot']){
+    if(!it[k])continue;const b=box[k];
+    c.save();c.beginPath();k==='top'?c.rect(0,0,W,SPLIT):c.rect(0,b.y,W,b.h);c.clip();
+    c.drawImage(it[k],...place(it[k],k,it.crop[k]));c.restore();
+  }
+  // degradê
+  const a=grad.i/100,y0=grad.p-grad.h/2,g=c.createLinearGradient(0,y0,0,y0+grad.h);
+  g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(.3,`rgba(0,0,0,${a})`);g.addColorStop(.7,`rgba(0,0,0,${a})`);g.addColorStop(1,'rgba(0,0,0,0)');
+  c.fillStyle=g;c.fillRect(0,y0,W,grad.h);
   // logo
-  if(logo&&logo.complete){const lw=560,lh=lw*logo.height/logo.width;c.drawImage(logo,(W-lw)/2,935-lh/2,lw,lh)}
-  else{c.fillStyle='#fff';c.font='800 70px Montserrat,sans-serif';c.textAlign='center';c.fillText('Concept Car',W/2,960)}
+  c.textAlign='center';
+  if(logo&&logo.complete&&logo.width){const lw=560,lh=lw*logo.height/logo.width;c.drawImage(logo,(W-lw)/2,935-lh/2,lw,lh)}
+  else{c.fillStyle='#fff';c.font='800 70px Montserrat,sans-serif';c.fillText('Concept Car',W/2,960)}
   // textos
-  c.textAlign='center';c.fillStyle='#e10600';c.shadowColor='rgba(0,0,0,.6)';c.shadowBlur=8;
-  const name=it.name.toUpperCase();
+  c.fillStyle='#e10600';c.shadowColor='rgba(0,0,0,.6)';c.shadowBlur=8;
+  const name=it.name.toUpperCase(),yr=it.year.toUpperCase();
   fitText(c,name||' ',W-120,56);c.fillText(name,W/2,1060);
-  fitText(c,it.year||' ',W-120,56);c.fillText(it.year.toUpperCase(),W/2,1125);
+  fitText(c,yr||' ',W-120,56);c.fillText(yr,W/2,1125);
   c.shadowBlur=0;c.fillRect(W/2-225,1150,450,8);
 }
+function render(it){draw(it,it.cv);if(ed.it===it)draw(it,edCv)}
 function renderAll(){items.forEach(render)}
 document.fonts&&document.fonts.ready.then(renderAll);
 
+// ---- degradê (salvo) ----
+const gH=document.getElementById('gH'),gI=document.getElementById('gI'),gP=document.getElementById('gP');
+function syncGrad(){gH.value=grad.h;gI.value=grad.i;gP.value=grad.p;vh.textContent=grad.h+'px';vi.textContent=grad.i+'%';vp.textContent=grad.p}
+function saveGrad(){try{localStorage.setItem('cc_grad',JSON.stringify(grad))}catch(e){};syncGrad();renderAll()}
+gH.oninput=e=>{grad.h=+e.target.value;saveGrad()};
+gI.oninput=e=>{grad.i=+e.target.value;saveGrad()};
+gP.oninput=e=>{grad.p=+e.target.value;saveGrad()};
+function resetGrad(){grad={...DEF};saveGrad()}
+syncGrad();
+
+// ---- editor de corte ----
+const edEl=document.getElementById('ed'),edCv=edEl.querySelector('canvas'),edZ=document.getElementById('edZ');
+const ed={it:null,k:'top'};
+function setK(k){ed.k=k;edEl.querySelectorAll('.sel button').forEach(b=>b.classList.toggle('on',b.dataset.k===k));edZ.value=ed.it.crop[k].z}
+function openEd(it){ed.it=it;edEl.hidden=false;setK(it.top||!it.bot?'top':'bot');draw(it,edCv)}
+edEl.querySelectorAll('.sel button').forEach(b=>b.onclick=()=>setK(b.dataset.k));
+document.getElementById('edOk').onclick=()=>{edEl.hidden=true;ed.it=null};
+document.getElementById('edReset').onclick=()=>{ed.it.crop[ed.k]=newCrop();edZ.value=100;render(ed.it)};
+edZ.oninput=e=>{ed.it.crop[ed.k].z=+e.target.value;render(ed.it)};
+let drag=null;
+edCv.addEventListener('pointerdown',e=>{
+  const r=edCv.getBoundingClientRect(),y=(e.clientY-r.top)*H/r.height;
+  setK(y<SPLIT?'top':'bot');
+  if(!ed.it[ed.k])return;
+  drag={x:e.clientX,y:e.clientY,sc:W/r.width};edCv.setPointerCapture(e.pointerId);
+});
+edCv.addEventListener('pointermove',e=>{
+  if(!drag)return;const cr=ed.it.crop[ed.k];
+  cr.x+=(e.clientX-drag.x)*drag.sc;cr.y+=(e.clientY-drag.y)*drag.sc;drag.x=e.clientX;drag.y=e.clientY;render(ed.it);
+});
+edCv.addEventListener('pointerup',()=>drag=null);
+edCv.addEventListener('wheel',e=>{
+  e.preventDefault();const r=edCv.getBoundingClientRect();setK((e.clientY-r.top)*H/r.height<SPLIT?'top':'bot');
+  const cr=ed.it.crop[ed.k];cr.z=Math.max(100,Math.min(400,cr.z-e.deltaY*0.15));edZ.value=cr.z;render(ed.it);
+},{passive:false});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!edEl.hidden)document.getElementById('edOk').click()});
+
+// ---- download ----
 function fname(it,i){return ((it.name||'story')+' '+(it.year||'')).trim().replace(/[^\w\- ]+/g,'').replace(/\s+/g,'-')+(i!=null?'-'+(i+1):'')+'.jpg'}
 function blobOf(it){return new Promise(r=>it.cv.toBlob(r,'image/jpeg',.95))}
-async function download(it){const b=await blobOf(it);const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=fname(it);a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+function save(b,n){const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)}
+async function download(it){save(await blobOf(it),fname(it))}
 async function downloadAll(){
   if(!items.length)return;
   const z=new JSZip();
   for(let i=0;i<items.length;i++)z.file(fname(items[i],i),await blobOf(items[i]));
-  const b=await z.generateAsync({type:'blob'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='storys.zip';a.click();
+  save(await z.generateAsync({type:'blob'}),'storys.zip');
 }
 
 document.getElementById('logoIn').onchange=async e=>{
@@ -129,10 +203,7 @@ document.getElementById('logoIn').onchange=async e=>{
 };
 document.getElementById('bulk').onchange=async e=>{
   const fs=[...e.target.files];
-  for(let i=0;i<fs.length;i+=2){
-    const top=await loadImg(fs[i]),bot=fs[i+1]?await loadImg(fs[i+1]):null;
-    addItem({top,bot});
-  }
+  for(let i=0;i<fs.length;i+=2)addItem({top:await loadImg(fs[i]),bot:fs[i+1]?await loadImg(fs[i+1]):null});
   e.target.value='';
 };
 addItem();
