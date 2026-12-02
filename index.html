@@ -18,7 +18,7 @@ button.pri{background:var(--red);border-color:var(--red);color:#fff}
 button:hover,.btn:hover{filter:brightness(1.2)}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:16px;display:flex;flex-wrap:wrap;gap:16px;align-items:end}
 .panel label{flex:1;min-width:160px}
-#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
+#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr));gap:16px}
 .item{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;gap:12px}
 .item canvas{width:135px;height:240px;border-radius:6px;background:#000;flex:none;cursor:pointer}
 .f{flex:1;display:flex;flex-direction:column;gap:8px;min-width:0}
@@ -37,6 +37,17 @@ input[type=range]{width:100%;accent-color:var(--red)}
 #ed .side{width:260px;max-width:100%;display:flex;flex-direction:column;gap:12px}
 #ed .sel{display:flex;gap:6px}#ed .sel button{flex:1}
 #ed .sel button.on{background:#fff;color:#000}
+body.lock{overflow:hidden;touch-action:none}
+@media (max-width:700px){
+  #ed{flex-direction:column;flex-wrap:nowrap;justify-content:flex-start;gap:8px;padding:8px 8px calc(8px + env(safe-area-inset-bottom))}
+  #ed canvas{height:auto;width:auto;max-height:calc(100dvh - 200px);max-width:100%;flex:none}
+  #ed .side{width:100%;gap:8px}
+  #ed .side>b,#ed .side .hint{display:none}
+  #ed .side .mhint{display:block;text-align:center}
+  #ed button{padding:12px;font-size:15px}
+  #ed .acts{display:flex;gap:8px}#ed .acts>*{flex:1}
+}
+.mhint{display:none;color:#aaa;font-size:12px}
 </style>
 </head>
 <body>
@@ -66,9 +77,10 @@ input[type=range]{width:100%;accent-color:var(--red)}
     <b>Cortar foto</b>
     <div class="hint">Arraste a foto com o mouse/dedo. Use a rodinha do mouse ou a barra para dar zoom.</div>
     <div class="sel"><button data-k="top" class="on">Foto de cima</button><button data-k="bot">Foto de baixo</button></div>
+    <div class="mhint">1 dedo arrasta · 2 dedos dão zoom</div>
     <label>Zoom<input type="range" id="edZ" min="100" max="400"></label>
-    <button id="edReset">Centralizar esta foto</button>
-    <button class="pri" id="edOk">Concluir</button>
+    <div class="acts"><button id="edReset">Centralizar</button>
+    <button class="pri" id="edOk">Concluir</button></div>
   </div>
 </div>
 
@@ -161,23 +173,39 @@ syncGrad();
 const edEl=document.getElementById('ed'),edCv=edEl.querySelector('canvas'),edZ=document.getElementById('edZ');
 const ed={it:null,k:'top'};
 function setK(k){ed.k=k;edEl.querySelectorAll('.sel button').forEach(b=>b.classList.toggle('on',b.dataset.k===k));edZ.value=ed.it.crop[k].z}
-function openEd(it){ed.it=it;edEl.hidden=false;setK(it.top||!it.bot?'top':'bot');draw(it,edCv)}
+function openEd(it){ed.it=it;edEl.hidden=false;document.body.classList.add('lock');setK(it.top||!it.bot?'top':'bot');draw(it,edCv)}
 edEl.querySelectorAll('.sel button').forEach(b=>b.onclick=()=>setK(b.dataset.k));
-document.getElementById('edOk').onclick=()=>{edEl.hidden=true;ed.it=null};
+document.getElementById('edOk').onclick=()=>{edEl.hidden=true;ed.it=null;document.body.classList.remove('lock');pts.clear();last=null};
 document.getElementById('edReset').onclick=()=>{ed.it.crop[ed.k]=newCrop();edZ.value=100;render(ed.it)};
 edZ.oninput=e=>{ed.it.crop[ed.k].z=+e.target.value;render(ed.it)};
-let drag=null;
+// arrastar com 1 dedo/mouse, pinça com 2 dedos
+const pts=new Map();let last=null;
+function gesture(){
+  const p=[...pts.values()];
+  if(p.length===1)return{x:p[0].x,y:p[0].y,d:0};
+  return{x:(p[0].x+p[1].x)/2,y:(p[0].y+p[1].y)/2,d:Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y)};
+}
 edCv.addEventListener('pointerdown',e=>{
-  const r=edCv.getBoundingClientRect(),y=(e.clientY-r.top)*H/r.height;
-  setK(y<SPLIT?'top':'bot');
+  e.preventDefault();
+  if(pts.size===0){
+    const r=edCv.getBoundingClientRect();setK((e.clientY-r.top)*H/r.height<SPLIT?'top':'bot');
+  }
   if(!ed.it[ed.k])return;
-  drag={x:e.clientX,y:e.clientY,sc:W/r.width};edCv.setPointerCapture(e.pointerId);
+  edCv.setPointerCapture(e.pointerId);
+  pts.set(e.pointerId,{x:e.clientX,y:e.clientY});last=gesture();
 });
 edCv.addEventListener('pointermove',e=>{
-  if(!drag)return;const cr=ed.it.crop[ed.k];
-  cr.x+=(e.clientX-drag.x)*drag.sc;cr.y+=(e.clientY-drag.y)*drag.sc;drag.x=e.clientX;drag.y=e.clientY;render(ed.it);
+  if(!pts.has(e.pointerId))return;e.preventDefault();
+  pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  const g=gesture(),cr=ed.it.crop[ed.k],sc=W/edCv.getBoundingClientRect().width;
+  if(last&&!!g.d===!!last.d){
+    if(g.d&&last.d){const nz=Math.max(100,Math.min(400,cr.z*g.d/last.d));cr.x*=nz/cr.z;cr.y*=nz/cr.z;cr.z=nz;edZ.value=nz}
+    cr.x+=(g.x-last.x)*sc;cr.y+=(g.y-last.y)*sc;render(ed.it);
+  }
+  last=g;
 });
-edCv.addEventListener('pointerup',()=>drag=null);
+const up=e=>{pts.delete(e.pointerId);last=pts.size?gesture():null};
+edCv.addEventListener('pointerup',up);edCv.addEventListener('pointercancel',up);
 edCv.addEventListener('wheel',e=>{
   e.preventDefault();const r=edCv.getBoundingClientRect();setK((e.clientY-r.top)*H/r.height<SPLIT?'top':'bot');
   const cr=ed.it.crop[ed.k];cr.z=Math.max(100,Math.min(400,cr.z-e.deltaY*0.15));edZ.value=cr.z;render(ed.it);
